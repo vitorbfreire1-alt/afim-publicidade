@@ -6,7 +6,7 @@ import { filtroEmAtraso, statusParcela } from "@/lib/financeiro";
 import { diasEntre, hoje } from "@/lib/format";
 import { CATEGORIA_LABEL, FORMA_LABEL, STATUS_CONTRATO_LABEL, TIPO_SINGULAR } from "@/lib/labels";
 import { prisma } from "@/lib/prisma";
-import { contratosFinalizados, periodoDe } from "@/lib/relatorios";
+import { contratosFinalizados, periodoDe, resumoMensal } from "@/lib/relatorios";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +35,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ tipo: st
     linhas = r.flatMap((c) =>
       c.pontos.map((cp) => [c.numero, c.cliente.nome, cp.ponto.nome, TIPO_SINGULAR[cp.ponto.tipo], num(cp.valor), cp.inicio, cp.prazoMeses, cp.fim, c.diaVencimento, FORMA_LABEL[c.formaPagamento], STATUS_CONTRATO_LABEL[c.status], c.vendedor?.nome]),
     );
+  } else if (tipo === "mensal" && pode(user, "receber")) {
+    const r = await resumoMensal({ inicio, fim });
+    cab = ["Mês", "Previsto", "Recebido", "Em aberto", "Despesas pagas", "Resultado"];
+    linhas = r.map((m) => [m.chave, Math.round(m.previsto * 100) / 100, Math.round(m.recebido * 100) / 100, Math.round(m.emAberto * 100) / 100, Math.round(m.despesasPagas * 100) / 100, Math.round(m.resultado * 100) / 100]);
   } else if (tipo === "inadimplentes" && pode(user, "receber")) {
     // Um cliente por linha, com o que ele deve hoje (parcelas vencidas e ainda não pagas), com multa e juros.
     const regras = regrasDe(await getConfig());

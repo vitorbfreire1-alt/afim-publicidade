@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/auth";
 import Link from "next/link";
 import { dateBR, hoje, isoDate, money } from "@/lib/format";
 import { CATEGORIA_LABEL, TIPO_LABEL } from "@/lib/labels";
-import { contratosFinalizados, periodoDe, relatorioFinanceiro } from "@/lib/relatorios";
+import { contratosFinalizados, periodoDe, relatorioFinanceiro, resumoMensal } from "@/lib/relatorios";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Relatórios" };
@@ -19,7 +19,8 @@ function Barra({ valor, max, cor = "bg-gold" }: { valor: number; max: number; co
 export default async function Relatorios({ searchParams }: { searchParams: Promise<{ de?: string; ate?: string }> }) {
   const [, sp] = await Promise.all([requireUser("relatorios"), searchParams]);
   const periodo = periodoDe(sp.de, sp.ate);
-  const [r, finalizados] = await Promise.all([relatorioFinanceiro(periodo), contratosFinalizados(periodo)]);
+  const [r, finalizados, porMesResumo] = await Promise.all([relatorioFinanceiro(periodo), contratosFinalizados(periodo), resumoMensal(periodo)]);
+  const somaMes = porMesResumo.reduce((t, m) => ({ previsto: t.previsto + m.previsto, recebido: t.recebido + m.recebido, emAberto: t.emAberto + m.emAberto, despesasPagas: t.despesasPagas + m.despesasPagas, resultado: t.resultado + m.resultado }), { previsto: 0, recebido: 0, emAberto: 0, despesasPagas: 0, resultado: 0 });
   const somaFin = finalizados.reduce((t, c) => ({ total: t.total + c.total, recebido: t.recebido + c.recebido, emAberto: t.emAberto + c.emAberto }), { total: 0, recebido: 0, emAberto: 0 });
   const qs = `de=${isoDate(periodo.inicio)}&ate=${isoDate(periodo.fim)}`;
   const maxMes = Math.max(1, ...r.porMes.map(([, v]) => v));
@@ -39,7 +40,7 @@ export default async function Relatorios({ searchParams }: { searchParams: Promi
         <div><label className="label" htmlFor="ate">Até</label><input className="input" id="ate" name="ate" type="date" defaultValue={isoDate(periodo.fim)} max={isoDate(hoje())} /></div>
         <button className="btn btn-gold" type="submit">Atualizar</button>
         <div className="ml-auto flex flex-wrap gap-2">
-          {(["parcelas", "despesas", "contratos", "finalizados", "inadimplentes", "clientes"] as const).map((t) => (
+          {(["parcelas", "despesas", "mensal", "contratos", "finalizados", "inadimplentes", "clientes"] as const).map((t) => (
             <a key={t} className="btn btn-sm" href={`/api/exportar/${t}?${qs}`}><Download className="size-3.5" /> {t[0].toUpperCase() + t.slice(1)} (Excel)</a>
           ))}
         </div>
@@ -49,6 +50,40 @@ export default async function Relatorios({ searchParams }: { searchParams: Promi
         <div className="card p-4"><p className="label">Recebido</p><p className="font-display text-lg font-bold text-grad">{money(r.totalRecebido)}</p></div>
         <div className="card p-4"><p className="label">Despesas pagas</p><p className="font-display text-lg font-bold text-danger">{money(r.totalDespesas)}</p></div>
         <div className="card p-4"><p className="label">Resultado</p><p className={`font-display text-lg font-bold ${r.totalRecebido - r.totalDespesas >= 0 ? "text-good" : "text-danger"}`}>{money(r.totalRecebido - r.totalDespesas)}</p></div>
+      </section>
+
+      <section className="card p-5">
+        <h2 className="mb-1 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-gold-soft">
+          Mês a mês <span className="text-xs font-normal text-ink-soft">{porMesResumo.length} mês(es) · {dateBR(periodo.inicio)} a {dateBR(periodo.fim)}</span>
+        </h2>
+        <p className="mb-3 text-xs text-ink-faint">Previsto = parcelas que vencem no mês. Recebido e despesas pagas contam pela data do pagamento. Em aberto = do previsto, o que ainda não foi pago.</p>
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Mês</th><th>Previsto</th><th>Recebido</th><th>Em aberto</th><th>Despesas pagas</th><th>Resultado</th></tr></thead>
+            <tbody>
+              {porMesResumo.map((m) => (
+                <tr key={m.chave}>
+                  <td className="font-medium capitalize">{m.rotulo}</td>
+                  <td className="tabular-nums">{money(m.previsto)}</td>
+                  <td className="tabular-nums text-good">{money(m.recebido)}</td>
+                  <td className={`tabular-nums ${m.emAberto > 0 ? "text-warn" : ""}`}>{money(m.emAberto)}</td>
+                  <td className="tabular-nums text-danger">{money(m.despesasPagas)}</td>
+                  <td className={`font-semibold tabular-nums ${m.resultado >= 0 ? "text-good" : "text-danger"}`}>{money(m.resultado)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td className="font-semibold text-gold">Total</td>
+                <td className="font-semibold tabular-nums">{money(somaMes.previsto)}</td>
+                <td className="font-semibold tabular-nums text-good">{money(somaMes.recebido)}</td>
+                <td className="font-semibold tabular-nums text-warn">{money(somaMes.emAberto)}</td>
+                <td className="font-semibold tabular-nums text-danger">{money(somaMes.despesasPagas)}</td>
+                <td className={`font-semibold tabular-nums ${somaMes.resultado >= 0 ? "text-good" : "text-danger"}`}>{money(somaMes.resultado)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
       </section>
 
       <div className="grid gap-5 lg:grid-cols-2">

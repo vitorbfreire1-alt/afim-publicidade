@@ -7,6 +7,8 @@ import StatusBadge from "@/components/StatusBadge";
 import { pode, requireUser } from "@/lib/auth";
 import { filtroEmAtraso, statusParcela } from "@/lib/financeiro";
 import { dateBR, hoje, money } from "@/lib/format";
+import SeletorMes from "@/components/SeletorMes";
+import { mesDe } from "@/lib/mes";
 import { prisma } from "@/lib/prisma";
 import { linkCobranca } from "@/lib/whatsapp";
 import { calcularEncargos, regrasDe } from "@/lib/encargos";
@@ -22,16 +24,28 @@ const FILTROS = {
 } as const;
 type Filtro = keyof typeof FILTROS;
 
-export default async function Financeiro({ searchParams }: { searchParams: Promise<{ f?: string; erro?: string; ok?: string }> }) {
+export default async function Financeiro({ searchParams }: { searchParams: Promise<{ f?: string; mes?: string; erro?: string; ok?: string }> }) {
   const [user, sp] = await Promise.all([requireUser("receber"), searchParams]);
   const f: Filtro = sp.f && sp.f in FILTROS ? (sp.f as Filtro) : "atraso";
   const h = hoje();
   const ativo = { contrato: { status: "ATIVO" as const } };
 
+  const mes = mesDe(sp.mes);
+
+  // Com um mês escolhido, mostra só o que vence nele (ou, em "Recebidas", o que foi recebido nele).
   const where =
-    f === "atraso" ? filtroEmAtraso()
-    : f === "vencer" ? { ...ativo, pagoEm: null, renegociadaEm: null, vencimento: { gte: h } }
-    : { pagoEm: { not: null } };
+    f === "atraso" ? { ...filtroEmAtraso(), vencimento: { lt: h, ...(mes ? { gte: mes.inicio, lte: mes.fim } : {}) } }
+    : f === "vencer" ? { ...ativo, pagoEm: null, renegociadaEm: null, vencimento: { gte: mes && mes.inicio > h ? mes.inicio : h, ...(mes ? { lte: mes.fim } : {}) } }
+    : { pagoEm: mes ? { gte: mes.inicio, lte: mes.fim } : { not: null } };
+
+  // Resumo do mês escolhido: o que vence, o que entrou e o que ainda está em aberto.
+  const resumo = mes
+    ? await Promise.all([
+        prisma.parcela.aggregate({ where: { ...ativo, renegociadaEm: null, vencimento: { gte: mes.inicio, lte: mes.fim } }, _sum: { valor: true }, _count: true }),
+        prisma.parcela.aggregate({ where: { pagoEm: { gte: mes.inicio, lte: mes.fim } }, _sum: { valorPago: true }, _count: true }),
+        prisma.parcela.aggregate({ where: { ...ativo, pagoEm: null, renegociadaEm: null, vencimento: { gte: mes.inicio, lte: mes.fim } }, _sum: { valor: true }, _count: true }),
+      ])
+    : null;
 
   const parcelas = await prisma.parcela.findMany({
     where,
@@ -42,7 +56,7 @@ export default async function Financeiro({ searchParams }: { searchParams: Promi
   const regras = regrasDe(await getConfig());
   const encargos = (p: (typeof parcelas)[number]) => (p.pagoEm || p.renegociadaEm ? null : calcularEncargos(Number(p.valor), p.vencimento, regras, h));
   const total = parcelas.reduce((s, p) => s + Number(f === "pagas" ? p.valorPago : p.valor), 0);
-  const volta = `/financeiro?f=${f}`;
+  const volta = `/financeiro?f=${f}${mes ? `&mes=${mes.chave}` : ""}`;
 
   return (
     <main>
@@ -50,11 +64,20 @@ export default async function Financeiro({ searchParams }: { searchParams: Promi
       <h1 className="mb-4 text-xl font-bold">Financeiro</h1>
       <div className="mb-4 flex gap-2 overflow-x-auto">
         {(Object.keys(FILTROS) as Filtro[]).map((k) => (
-          <Link key={k} href={`/financeiro?f=${k}`} className={`btn btn-sm whitespace-nowrap ${k === f ? "btn-gold" : ""}`}>
+          <Link key={k} href={`/financeiro?f=${k}${mes ? `&mes=${mes.chave}` : ""}`} className={`btn btn-sm whitespace-nowrap ${k === f ? "btn-gold" : ""}`}>
             {FILTROS[k]}
           </Link>
         ))}
       </div>
+
+      <SeletorMes base="/financeiro" mes={mes} extra={{ f }} />
+      {resumo && (
+        <section className="mb-4 grid grid-cols-3 gap-3">
+          <div className="card p-4"><p className="label">Vence no mês</p><p className="font-display text-lg font-bold text-grad">{money(resumo[0]._sum.valor)}</p><p className="mt-1 text-xs text-ink-soft">{resumo[0]._count} parcela(s)</p></div>
+          <div className="card p-4"><p className="label">Recebido no mês</p><p className="font-display text-lg font-bold text-good">{money(resumo[1]._sum.valorPago)}</p><p className="mt-1 text-xs text-ink-soft">{resumo[1]._count} recebimento(s)</p></div>
+          <div className="card p-4"><p className="label">Em aberto do mês</p><p className={`font-display text-lg font-bold ${Number(resumo[2]._sum.valor ?? 0) > 0 ? "text-danger" : "text-good"}`}>{money(resumo[2]._sum.valor)}</p><p className="mt-1 text-xs text-ink-soft">{resumo[2]._count} parcela(s)</p></div>
+        </section>
+      )}
 
       <div className="card table-wrap">
         <table className="table">

@@ -122,3 +122,55 @@ export async function contratosFinalizados({ inicio, fim }: Periodo): Promise<Co
     };
   });
 }
+
+export interface MesResumo {
+  chave: string;
+  rotulo: string;
+  /** Parcelas que vencem no mês (contratos não cancelados, fora das renegociadas). */
+  previsto: number;
+  /** Dinheiro que entrou no mês (por data de recebimento). */
+  recebido: number;
+  /** Do que vence no mês, o que ainda não foi pago. */
+  emAberto: number;
+  despesasPagas: number;
+  resultado: number;
+}
+
+/** Resumo mês a mês do período: previsto, recebido, em aberto, despesas pagas e resultado. */
+export async function resumoMensal({ inicio, fim }: Periodo): Promise<MesResumo[]> {
+  const ini = new Date(Date.UTC(inicio.getUTCFullYear(), inicio.getUTCMonth(), 1));
+  const ultimo = new Date(Date.UTC(fim.getUTCFullYear(), fim.getUTCMonth() + 1, 0));
+  const [parcelas, despesas] = await Promise.all([
+    prisma.parcela.findMany({
+      where: { contrato: { status: { not: "CANCELADO" } }, OR: [{ vencimento: { gte: ini, lte: ultimo } }, { pagoEm: { gte: ini, lte: ultimo } }] },
+      select: { vencimento: true, valor: true, pagoEm: true, valorPago: true, renegociadaEm: true },
+    }),
+    prisma.despesa.findMany({ where: { pagoEm: { gte: ini, lte: ultimo } }, select: { pagoEm: true, valorPago: true } }),
+  ]);
+
+  const meses = new Map<string, MesResumo>();
+  for (let d = ini, n = 0; d <= ultimo && n < 60; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)), n++) {
+    const chave = chaveMes(d);
+    meses.set(chave, {
+      chave,
+      rotulo: new Intl.DateTimeFormat("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" }).format(d).replace(".", "").replace(" de ", "/"),
+      previsto: 0, recebido: 0, emAberto: 0, despesasPagas: 0, resultado: 0,
+    });
+  }
+  for (const p of parcelas) {
+    const v = meses.get(chaveMes(p.vencimento));
+    if (v && !p.renegociadaEm) {
+      v.previsto += Number(p.valor);
+      if (!p.pagoEm) v.emAberto += Number(p.valor);
+    }
+    if (p.pagoEm) {
+      const r = meses.get(chaveMes(p.pagoEm));
+      if (r) r.recebido += Number(p.valorPago ?? 0);
+    }
+  }
+  for (const d of despesas) {
+    const m = d.pagoEm ? meses.get(chaveMes(d.pagoEm)) : undefined;
+    if (m) m.despesasPagas += Number(d.valorPago ?? 0);
+  }
+  return [...meses.values()].map((m) => ({ ...m, resultado: m.recebido - m.despesasPagas }));
+}

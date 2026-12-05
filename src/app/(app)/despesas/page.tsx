@@ -7,6 +7,8 @@ import { requireUser } from "@/lib/auth";
 import { filtroDespesaEmAtraso, statusParcela } from "@/lib/financeiro";
 import { dateBR, hoje, money } from "@/lib/format";
 import { CATEGORIA_LABEL } from "@/lib/labels";
+import SeletorMes from "@/components/SeletorMes";
+import { mesDe } from "@/lib/mes";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -15,12 +17,24 @@ export const metadata = { title: "Despesas" };
 const FILTROS = { atraso: "Em atraso", pagar: "A pagar", pagas: "Pagas" } as const;
 type Filtro = keyof typeof FILTROS;
 
-export default async function Despesas({ searchParams }: { searchParams: Promise<{ f?: string; erro?: string; ok?: string }> }) {
+export default async function Despesas({ searchParams }: { searchParams: Promise<{ f?: string; mes?: string; erro?: string; ok?: string }> }) {
   const [, sp] = await Promise.all([requireUser("despesas"), searchParams]);
   const f: Filtro = sp.f && sp.f in FILTROS ? (sp.f as Filtro) : "pagar";
   const h = hoje();
 
-  const where = f === "atraso" ? filtroDespesaEmAtraso() : f === "pagar" ? { pagoEm: null, vencimento: { gte: h } } : { pagoEm: { not: null } };
+  const mes = mesDe(sp.mes);
+  const where =
+    f === "atraso" ? { ...filtroDespesaEmAtraso(), vencimento: { lt: h, ...(mes ? { gte: mes.inicio, lte: mes.fim } : {}) } }
+    : f === "pagar" ? { pagoEm: null, vencimento: { gte: mes && mes.inicio > h ? mes.inicio : h, ...(mes ? { lte: mes.fim } : {}) } }
+    : { pagoEm: mes ? { gte: mes.inicio, lte: mes.fim } : { not: null } };
+  // Resumo do mês escolhido: o que vence, o que foi pago e o que ainda falta pagar.
+  const resumo = mes
+    ? await Promise.all([
+        prisma.despesa.aggregate({ where: { vencimento: { gte: mes.inicio, lte: mes.fim } }, _sum: { valor: true }, _count: true }),
+        prisma.despesa.aggregate({ where: { pagoEm: { gte: mes.inicio, lte: mes.fim } }, _sum: { valorPago: true }, _count: true }),
+        prisma.despesa.aggregate({ where: { pagoEm: null, vencimento: { gte: mes.inicio, lte: mes.fim } }, _sum: { valor: true }, _count: true }),
+      ])
+    : null;
   const despesas = await prisma.despesa.findMany({
     where,
     orderBy: f === "pagas" ? { pagoEm: "desc" } : { vencimento: "asc" },
@@ -28,7 +42,7 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
     include: { ponto: true },
   });
   const total = despesas.reduce((s, d) => s + Number(f === "pagas" ? d.valorPago : d.valor), 0);
-  const volta = `/despesas?f=${f}`;
+  const volta = `/despesas?f=${f}${mes ? `&mes=${mes.chave}` : ""}`;
 
   return (
     <main>
@@ -39,9 +53,18 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
       </div>
       <div className="mb-4 flex gap-2 overflow-x-auto">
         {(Object.keys(FILTROS) as Filtro[]).map((k) => (
-          <Link key={k} href={`/despesas?f=${k}`} className={`btn btn-sm whitespace-nowrap ${k === f ? "btn-gold" : ""}`}>{FILTROS[k]}</Link>
+          <Link key={k} href={`/despesas?f=${k}${mes ? `&mes=${mes.chave}` : ""}`} className={`btn btn-sm whitespace-nowrap ${k === f ? "btn-gold" : ""}`}>{FILTROS[k]}</Link>
         ))}
       </div>
+
+      <SeletorMes base="/despesas" mes={mes} extra={{ f }} />
+      {resumo && (
+        <section className="mb-4 grid grid-cols-3 gap-3">
+          <div className="card p-4"><p className="label">Vence no mês</p><p className="font-display text-lg font-bold">{money(resumo[0]._sum.valor)}</p><p className="mt-1 text-xs text-ink-soft">{resumo[0]._count} despesa(s)</p></div>
+          <div className="card p-4"><p className="label">Pago no mês</p><p className="font-display text-lg font-bold text-danger">{money(resumo[1]._sum.valorPago)}</p><p className="mt-1 text-xs text-ink-soft">{resumo[1]._count} pagamento(s)</p></div>
+          <div className="card p-4"><p className="label">Falta pagar do mês</p><p className="font-display text-lg font-bold text-warn">{money(resumo[2]._sum.valor)}</p><p className="mt-1 text-xs text-ink-soft">{resumo[2]._count} despesa(s)</p></div>
+        </section>
+      )}
 
       <div className="card table-wrap">
         <table className="table">

@@ -8,20 +8,24 @@ import { pode, requireUser } from "@/lib/auth";
 import { atrasoDoPonto, statusParcela } from "@/lib/financeiro";
 import { dateBR, hoje, money } from "@/lib/format";
 import { FORMA_LABEL, TIPOS, TIPO_LABEL, isTipo } from "@/lib/labels";
+import SeletorMes from "@/components/SeletorMes";
+import { mesDe } from "@/lib/mes";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Carteira de clientes" };
 
 /** Reproduz as abas da planilha: uma carteira por tipo de mídia; cada linha é um ponto de um contrato. */
-export default async function Carteira({ searchParams }: { searchParams: Promise<{ tipo?: string; finalizados?: string; erro?: string; ok?: string }> }) {
+export default async function Carteira({ searchParams }: { searchParams: Promise<{ tipo?: string; finalizados?: string; mes?: string; erro?: string; ok?: string }> }) {
   const [user, sp] = await Promise.all([requireUser("carteira"), searchParams]);
   const tipo = isTipo(sp.tipo) ? sp.tipo : "LED";
   const h = hoje();
   const v = pode(user, "valores"); // sem esta permissão, nenhum valor em R$ é mostrado
 
+  const mes = mesDe(sp.mes);
   const itens = await prisma.contratoPonto.findMany({
-    where: { ponto: { tipo }, contrato: { status: "ATIVO" } },
+    // Com um mês escolhido, entram também os contratos já encerrados (para ver meses passados).
+    where: { ponto: { tipo }, contrato: { status: mes ? { in: ["ATIVO", "ENCERRADO"] } : "ATIVO" } },
     orderBy: [{ contrato: { numero: "asc" } }, { ponto: { nome: "asc" } }],
     include: {
       ponto: true,
@@ -33,7 +37,9 @@ export default async function Carteira({ searchParams }: { searchParams: Promise
   const finalizado = (cp: (typeof itens)[number]) => cp.fim < h && !cp.contrato.parcelas.some((p) => !p.pagoEm && !p.renegociadaEm);
   const mostrarFinalizados = sp.finalizados === "1";
   const qtdFinalizados = itens.filter(finalizado).length;
-  const visiveis = mostrarFinalizados ? itens : itens.filter((cp) => !finalizado(cp));
+  // Com um mês escolhido: só quem tem veiculação nesse mês.
+  const noMes = (cp: (typeof itens)[number]) => Boolean(mes) && cp.inicio <= mes!.fim && cp.fim >= mes!.inicio;
+  const visiveis = mes ? itens.filter(noMes) : mostrarFinalizados ? itens : itens.filter((cp) => !finalizado(cp));
   // Contratos inteiros que já terminaram e estão quitados (em qualquer carteira): podem ser encerrados de uma vez.
   const paraEncerrar = await prisma.contrato.count({ where: { status: "ATIVO", fim: { lt: h }, parcelas: { none: { pagoEm: null, renegociadaEm: null } } } });
 
@@ -52,7 +58,7 @@ export default async function Carteira({ searchParams }: { searchParams: Promise
       recebimento,
       // Só a parte deste ponto nas parcelas em atraso do contrato.
       inadimplencia: atrasoDoPonto(cp, c.diaVencimento, atrasadas.map((p) => p.vencimento)),
-      vigente: cp.inicio <= h && h <= cp.fim,
+      vigente: mes ? noMes(cp) : cp.inicio <= h && h <= cp.fim,
     };
   });
   const totalMensal = linhas.filter((l) => l.vigente).reduce((s, l) => s + Number(l.cp.valor), 0);
@@ -78,11 +84,11 @@ export default async function Carteira({ searchParams }: { searchParams: Promise
       </div>
       <div className="mb-4 flex gap-2 overflow-x-auto">
         {TIPOS.map((t) => (
-          <Link key={t} href={`/carteira?tipo=${t}${mostrarFinalizados ? "&finalizados=1" : ""}`} className={`btn btn-sm whitespace-nowrap ${t === tipo ? "btn-gold" : ""}`}>
+          <Link key={t} href={`/carteira?tipo=${t}${mostrarFinalizados ? "&finalizados=1" : ""}${mes ? `&mes=${mes.chave}` : ""}`} className={`btn btn-sm whitespace-nowrap ${t === tipo ? "btn-gold" : ""}`}>
             {TIPO_LABEL[t]}
           </Link>
         ))}
-        {qtdFinalizados > 0 && (
+        {!mes && qtdFinalizados > 0 && (
           <Link
             href={`/carteira?tipo=${tipo}${mostrarFinalizados ? "" : "&finalizados=1"}`}
             className={`btn btn-sm ml-auto whitespace-nowrap ${mostrarFinalizados ? "btn-gold" : ""}`}
@@ -91,6 +97,13 @@ export default async function Carteira({ searchParams }: { searchParams: Promise
           </Link>
         )}
       </div>
+
+      <SeletorMes base="/carteira" mes={mes} extra={{ tipo }} />
+      {mes && (
+        <p className="-mt-2 mb-3 text-xs text-ink-soft">
+          {linhas.length} ponto(s) de contrato com veiculação neste mês · {linhas.filter((l) => l.cp.inicio >= mes.inicio).length} começam e {linhas.filter((l) => l.cp.fim <= mes.fim).length} terminam nele.
+        </p>
+      )}
 
       <div className="card table-wrap">
         <table className="table table-compact">
@@ -113,6 +126,8 @@ export default async function Carteira({ searchParams }: { searchParams: Promise
                   {dateBR(cp.inicio)}
                   <span className="block text-xs text-ink-faint">até {dateBR(cp.fim)}</span>
                   <SeloVencimento fim={cp.fim} />
+                  {mes && cp.inicio >= mes.inicio && <span className="block text-xs text-good">começa neste mês</span>}
+                  {mes && cp.fim <= mes.fim && <span className="block text-xs text-warn">termina neste mês</span>}
                 </td>
                 {v && <><td>{cp.contrato.diaVencimento}</td>
                 <td className={`whitespace-nowrap ${recebimento.cor}`}>
