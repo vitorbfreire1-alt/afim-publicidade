@@ -25,11 +25,12 @@ export async function relatorioFinanceiro({ inicio, fim }: Periodo) {
   const config = await getConfig();
   const regras = regrasDe(config);
 
-  const [recebidas, despesas, abertas, lucro, pontos] = await Promise.all([
+  const [recebidas, externos, despesas, abertas, lucro, pontos] = await Promise.all([
     prisma.parcela.findMany({
       where: { pagoEm: { gte: inicio, lte: fim } },
       select: { valorPago: true, pagoEm: true, contrato: { select: { cliente: { select: { id: true, nome: true } } } } },
     }),
+    prisma.recebimentoExterno.findMany({ where: { data: { gte: inicio, lte: fim } }, select: { data: true, valor: true, clienteNome: true, cliente: { select: { id: true, nome: true } } } }),
     prisma.despesa.findMany({ where: { pagoEm: { gte: inicio, lte: fim } }, select: { categoria: true, valorPago: true } }),
     prisma.parcela.findMany({
       where: { pagoEm: null, renegociadaEm: null, vencimento: { lt: h }, contrato: { status: "ATIVO" } },
@@ -48,9 +49,21 @@ export async function relatorioFinanceiro({ inicio, fim }: Periodo) {
     porCliente.set(c.id, { nome: c.nome, total: (porCliente.get(c.id)?.total ?? 0) + v });
   }
 
+  // Recebimentos externos (fora de contrato) entram no caixa, por mês e por cliente.
+  let totalExternos = 0;
+  for (const e of externos) {
+    const v = Number(e.valor);
+    totalExternos += v;
+    porMes.set(chaveMes(e.data), (porMes.get(chaveMes(e.data)) ?? 0) + v);
+    const id = e.cliente?.id ?? `externo:${e.clienteNome ?? ""}`;
+    const nome = e.cliente?.nome ?? e.clienteNome ?? "Recebimento externo (sem cliente)";
+    porCliente.set(id, { nome, total: (porCliente.get(id)?.total ?? 0) + v });
+  }
+
   const tipoDoPonto = new Map(pontos.map((p) => [p.id, p.tipo]));
   const porTipo = new Map<string, number>();
   for (const l of lucro.pontos) porTipo.set(tipoDoPonto.get(l.pontoId) ?? "OUTRO", (porTipo.get(tipoDoPonto.get(l.pontoId) ?? "OUTRO") ?? 0) + l.receita);
+  if (totalExternos > 0) porTipo.set("Recebimentos externos (fora de contrato)", totalExternos);
 
   const porCategoria = new Map<string, number>();
   for (const d of despesas) porCategoria.set(d.categoria, (porCategoria.get(d.categoria) ?? 0) + Number(d.valorPago ?? 0));
@@ -140,12 +153,13 @@ export interface MesResumo {
 export async function resumoMensal({ inicio, fim }: Periodo): Promise<MesResumo[]> {
   const ini = new Date(Date.UTC(inicio.getUTCFullYear(), inicio.getUTCMonth(), 1));
   const ultimo = new Date(Date.UTC(fim.getUTCFullYear(), fim.getUTCMonth() + 1, 0));
-  const [parcelas, despesas] = await Promise.all([
+  const [parcelas, despesas, externos] = await Promise.all([
     prisma.parcela.findMany({
       where: { contrato: { status: { not: "CANCELADO" } }, OR: [{ vencimento: { gte: ini, lte: ultimo } }, { pagoEm: { gte: ini, lte: ultimo } }] },
       select: { vencimento: true, valor: true, pagoEm: true, valorPago: true, renegociadaEm: true },
     }),
     prisma.despesa.findMany({ where: { pagoEm: { gte: ini, lte: ultimo } }, select: { pagoEm: true, valorPago: true } }),
+    prisma.recebimentoExterno.findMany({ where: { data: { gte: ini, lte: ultimo } }, select: { data: true, valor: true } }),
   ]);
 
   const meses = new Map<string, MesResumo>();
@@ -167,6 +181,10 @@ export async function resumoMensal({ inicio, fim }: Periodo): Promise<MesResumo[
       const r = meses.get(chaveMes(p.pagoEm));
       if (r) r.recebido += Number(p.valorPago ?? 0);
     }
+  }
+  for (const e of externos) {
+    const m = meses.get(chaveMes(e.data));
+    if (m) m.recebido += Number(e.valor);
   }
   for (const d of despesas) {
     const m = d.pagoEm ? meses.get(chaveMes(d.pagoEm)) : undefined;

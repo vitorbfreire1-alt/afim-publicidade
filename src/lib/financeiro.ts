@@ -86,7 +86,7 @@ export async function resumoFinanceiro() {
   const atrasadas = await prisma.parcela.findMany({ where: filtroEmAtraso(), select: { valor: true, vencimento: true } });
   const comEncargos = atrasadas.reduce((s, p) => s + calcularEncargos(Number(p.valor), p.vencimento, regras, h).total, 0);
 
-  const [atraso, previstoMes, recebidoMes, contratosAtivos, pontosOcupados, pontosTotal, despesasPagas, despesasAPagar] = await Promise.all([
+  const [atraso, previstoMes, recebidoMes, externoMes, contratosAtivos, pontosOcupados, pontosTotal, despesasPagas, despesasAPagar] = await Promise.all([
     prisma.parcela.aggregate({ where: filtroEmAtraso(), _sum: { valor: true }, _count: true }),
     prisma.parcela.aggregate({
       where: { ...ativo, renegociadaEm: null, vencimento: { gte: inicioMes, lte: fimMes } },
@@ -96,6 +96,7 @@ export async function resumoFinanceiro() {
       where: { pagoEm: { gte: inicioMes, lte: fimMes } },
       _sum: { valorPago: true },
     }),
+    prisma.recebimentoExterno.aggregate({ where: { data: { gte: inicioMes, lte: fimMes } }, _sum: { valor: true } }),
     prisma.contrato.count({ where: { status: "ATIVO" } }),
     prisma.ponto.count({ where: { ativo: true, contratos: { some: { contrato: { status: "ATIVO" } } } } }),
     prisma.ponto.count({ where: { ativo: true } }),
@@ -108,7 +109,9 @@ export async function resumoFinanceiro() {
     inadimplenciaAtualizada: comEncargos,
     parcelasEmAtraso: atraso._count,
     previstoMes: Number(previstoMes._sum.valor ?? 0),
-    recebidoMes: Number(recebidoMes._sum.valorPago ?? 0),
+    // Inclui os recebimentos externos (fora de contrato), que também entram no caixa.
+    recebidoMes: Number(recebidoMes._sum.valorPago ?? 0) + Number(externoMes._sum.valor ?? 0),
+    externoMes: Number(externoMes._sum.valor ?? 0),
     contratosAtivos,
     pontosOcupados,
     pontosTotal,
@@ -184,10 +187,13 @@ export async function fluxoMensal(): Promise<MesFluxo[]> {
   const inicio = meses[0].d;
   const fim = new Date(Date.UTC(meses[5].d.getUTCFullYear(), meses[5].d.getUTCMonth() + 1, 0));
 
-  const parcelas = await prisma.parcela.findMany({
-    where: { OR: [{ vencimento: { gte: inicio, lte: fim } }, { pagoEm: { gte: inicio, lte: fim } }] },
-    select: { vencimento: true, valor: true, pagoEm: true, valorPago: true, renegociadaEm: true, contrato: { select: { status: true } } },
-  });
+  const [parcelas, externos] = await Promise.all([
+    prisma.parcela.findMany({
+      where: { OR: [{ vencimento: { gte: inicio, lte: fim } }, { pagoEm: { gte: inicio, lte: fim } }] },
+      select: { vencimento: true, valor: true, pagoEm: true, valorPago: true, renegociadaEm: true, contrato: { select: { status: true } } },
+    }),
+    prisma.recebimentoExterno.findMany({ where: { data: { gte: inicio, lte: fim } }, select: { data: true, valor: true } }),
+  ]);
 
   const chaveDe = (d: Date) => `${d.getUTCFullYear()}-${d.getUTCMonth()}`;
   const previsto = new Map<string, number>();
@@ -196,6 +202,7 @@ export async function fluxoMensal(): Promise<MesFluxo[]> {
     if (p.contrato.status === "ATIVO" && !p.renegociadaEm) previsto.set(chaveDe(p.vencimento), (previsto.get(chaveDe(p.vencimento)) ?? 0) + Number(p.valor));
     if (p.pagoEm) recebido.set(chaveDe(p.pagoEm), (recebido.get(chaveDe(p.pagoEm)) ?? 0) + Number(p.valorPago ?? 0));
   }
+  for (const e of externos) recebido.set(chaveDe(e.data), (recebido.get(chaveDe(e.data)) ?? 0) + Number(e.valor));
 
   return meses.map(({ chave, d }) => ({
     rotulo: new Intl.DateTimeFormat("pt-BR", { month: "short", timeZone: "UTC" }).format(d).replace(".", ""),
@@ -222,7 +229,7 @@ export async function fluxoCaixa(inicio: Date, meses: number): Promise<MesCaixa[
   const fim = new Date(Date.UTC(inicio.getUTCFullYear(), inicio.getUTCMonth() + meses, 0));
   const dentro = { gte: inicio, lte: fim };
 
-  const [parcelas, despesas] = await Promise.all([
+  const [parcelas, despesas, externos] = await Promise.all([
     prisma.parcela.findMany({
       where: { OR: [{ vencimento: dentro }, { pagoEm: dentro }] },
       select: { vencimento: true, valor: true, pagoEm: true, valorPago: true, renegociadaEm: true, contrato: { select: { status: true } } },
@@ -231,6 +238,7 @@ export async function fluxoCaixa(inicio: Date, meses: number): Promise<MesCaixa[
       where: { OR: [{ vencimento: dentro }, { pagoEm: dentro }] },
       select: { vencimento: true, valor: true, pagoEm: true, valorPago: true },
     }),
+    prisma.recebimentoExterno.findMany({ where: { data: dentro }, select: { data: true, valor: true } }),
   ]);
 
   const k = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -240,6 +248,7 @@ export async function fluxoCaixa(inicio: Date, meses: number): Promise<MesCaixa[
     if (p.contrato.status === "ATIVO" && !p.renegociadaEm) soma(eP, p.vencimento, Number(p.valor));
     if (p.pagoEm) soma(eR, p.pagoEm, Number(p.valorPago ?? 0));
   }
+  for (const e of externos) soma(eR, e.data, Number(e.valor));
   for (const d of despesas) {
     soma(sP, d.vencimento, Number(d.valor));
     if (d.pagoEm) soma(sR, d.pagoEm, Number(d.valorPago ?? 0));

@@ -5,7 +5,7 @@ import { prisma } from "./prisma";
  * Hashes de senha e contadores de login ficam de fora. Anexos: só os metadados, ou o conteúdo em base64 se pedido.
  */
 export async function gerarBackup(comAnexos: boolean) {
-  const [usuarios, clientes, pontos, contratos, contratosPontos, parcelas, acordos, despesas, reajustes, propostas, propostasPontos, comissoes, ocorrencias, arquivos, metas, config, auditoria] = await Promise.all([
+  const [usuarios, clientes, pontos, contratos, contratosPontos, parcelas, acordos, recebimentosExternos, despesas, reajustes, propostas, propostasPontos, comissoes, ocorrencias, arquivos, metas, config, auditoria] = await Promise.all([
     prisma.usuario.findMany({ select: { id: true, nome: true, email: true, papel: true, ativo: true, criadoEm: true } }),
     prisma.cliente.findMany(),
     prisma.ponto.findMany(),
@@ -13,6 +13,7 @@ export async function gerarBackup(comAnexos: boolean) {
     prisma.contratoPonto.findMany(),
     prisma.parcela.findMany(),
     prisma.acordo.findMany(),
+    prisma.recebimentoExterno.findMany(),
     prisma.despesa.findMany(),
     prisma.reajuste.findMany(),
     prisma.proposta.findMany(),
@@ -26,7 +27,7 @@ export async function gerarBackup(comAnexos: boolean) {
   ]);
 
   const tabelas = {
-    usuarios, clientes, pontos, contratos, contratosPontos, parcelas, acordos, despesas, reajustes, propostas, propostasPontos,
+    usuarios, clientes, pontos, contratos, contratosPontos, parcelas, acordos, recebimentosExternos, despesas, reajustes, propostas, propostasPontos,
     comissoes, ocorrencias,
     arquivos: arquivos.map((a) => ("dados" in a && a.dados ? { ...a, dados: Buffer.from(a.dados as Uint8Array).toString("base64") } : a)),
     metas, config, auditoria,

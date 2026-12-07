@@ -17,6 +17,9 @@ CREATE TYPE "CategoriaDespesa" AS ENUM ('ENERGIA', 'MANUTENCAO', 'ALUGUEL_PONTO'
 CREATE TYPE "StatusRenovacao" AS ENUM ('A_CONTATAR', 'EM_NEGOCIACAO', 'VAI_RENOVAR', 'NAO_RENOVA');
 
 -- CreateEnum
+CREATE TYPE "CategoriaRecebimento" AS ENUM ('PRODUCAO', 'RENOVACAO', 'OUTROS');
+
+-- CreateEnum
 CREATE TYPE "CustoItem" AS ENUM ('IMPRESSAO', 'LONA', 'COLAGEM', 'MONTAGEM', 'RASPAGEM');
 
 -- CreateEnum
@@ -490,3 +493,21 @@ CREATE TABLE "PushInscricao" (
 CREATE UNIQUE INDEX "PushInscricao_endpoint_key" ON "PushInscricao"("endpoint");
 CREATE INDEX "PushInscricao_usuarioId_idx" ON "PushInscricao"("usuarioId");
 ALTER TABLE "PushInscricao" ADD CONSTRAINT "PushInscricao_usuarioId_fkey" FOREIGN KEY ("usuarioId") REFERENCES "Usuario"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- CreateTable
+CREATE TABLE "RecebimentoExterno" (
+    "id" TEXT NOT NULL,
+    "data" DATE NOT NULL,
+    "valor" DECIMAL(12,2) NOT NULL,
+    "forma" "FormaPagamento" NOT NULL DEFAULT 'PIX',
+    "categoria" "CategoriaRecebimento" NOT NULL DEFAULT 'OUTROS',
+    "descricao" TEXT,
+    "clienteId" TEXT,
+    "clienteNome" TEXT,
+    "contratoId" TEXT,
+    "criadoPor" TEXT,
+    "criadoEm" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "RecebimentoExterno_pkey" PRIMARY KEY ("id")
+);
+CREATE INDEX "RecebimentoExterno_data_idx" ON "RecebimentoExterno"("data");
+ALTER TABLE "RecebimentoExterno" ADD CONSTRAINT "RecebimentoExterno_clienteId_fkey" FOREIGN KEY ("clienteId") REFERENCES "Cliente"("id") ON DELETE SET NULL ON UPDATE CASCADE;

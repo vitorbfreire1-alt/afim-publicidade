@@ -53,6 +53,7 @@ export function montarMenu(user: { papel: Papel; permissoes: readonly string[] }
       icone: "financeiro",
       abas: [
         ...aba(ok("receber"), { href: "/financeiro", label: "A receber", tambem: ["/acordos"] }),
+        ...aba(ok("baixar"), { href: "/recebimentos", label: "Recebimentos externos" }),
         ...aba(ok("despesas"), { href: "/despesas", label: "Despesas" }),
         ...aba(ok("fluxo"), { href: "/fluxo", label: "Fluxo de caixa" }),
         ...aba(ok("comissoes"), { href: "/comissoes", label: "Comissões" }),

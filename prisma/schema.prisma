@@ -56,6 +56,13 @@ enum StatusRenovacao {
   NAO_RENOVA
 }
 
+// Para que serve um recebimento que não vem de parcela de contrato.
+enum CategoriaRecebimento {
+  PRODUCAO
+  RENOVACAO
+  OUTROS
+}
+
 enum StatusProposta {
   ENVIADA
   NEGOCIANDO
@@ -130,6 +137,7 @@ model Cliente {
   contratos   Contrato[]
   propostas   Proposta[]
   arquivos    Arquivo[]
+  recebimentosExternos RecebimentoExterno[]
 }
 
 // Um ponto de mídia: painel de LED, totem, triedro ou outdoor.
@@ -272,6 +280,27 @@ model PushInscricao {
   criadoEm  DateTime @default(now())
 
   @@index([usuarioId])
+}
+
+// Dinheiro que entrou e não é parcela de contrato (ex.: impressão paga à parte, renovação paga por fora).
+// Entra no caixa e nos relatórios, mas não vira contrato, parcela nem ocupação de ponto.
+model RecebimentoExterno {
+  id          String               @id @default(cuid())
+  data        DateTime             @db.Date
+  valor       Decimal              @db.Decimal(12, 2)
+  forma       FormaPagamento       @default(PIX)
+  categoria   CategoriaRecebimento @default(OUTROS)
+  descricao   String?
+  clienteId   String?
+  cliente     Cliente?             @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  // Quando o cliente não está cadastrado.
+  clienteNome String?
+  // Contrato a que se refere (ex.: renovação), só como referência.
+  contratoId  String?
+  criadoPor   String?
+  criadoEm    DateTime             @default(now())
+
+  @@index([data])
 }
 
 // Tabela de custos do outdoor: valor de cada serviço por formato (item ausente = não se aplica).

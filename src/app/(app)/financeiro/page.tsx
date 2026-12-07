@@ -61,7 +61,10 @@ export default async function Financeiro({ searchParams }: { searchParams: Promi
   return (
     <main>
       <Flash erro={sp.erro} ok={sp.ok} />
-      <h1 className="mb-4 text-xl font-bold">Financeiro</h1>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-bold">Financeiro</h1>
+        {pode(user, "baixar") && <Link className="btn btn-gold" href="/recebimentos#novo">+ Recebimento externo</Link>}
+      </div>
       <div className="mb-4 flex gap-2 overflow-x-auto">
         {(Object.keys(FILTROS) as Filtro[]).map((k) => (
           <Link key={k} href={`/financeiro?f=${k}${mes ? `&mes=${mes.chave}` : ""}`} className={`btn btn-sm whitespace-nowrap ${k === f ? "btn-gold" : ""}`}>

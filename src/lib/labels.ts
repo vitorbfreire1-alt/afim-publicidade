@@ -1,4 +1,4 @@
-import type { CategoriaDespesa, CustoItem, FormaPagamento, StatusContrato, TipoMidia } from "@prisma/client";
+import type { CategoriaDespesa, CategoriaRecebimento, CustoItem, FormaPagamento, StatusContrato, TipoMidia } from "@prisma/client";
 
 export const TIPOS: TipoMidia[] = ["LED", "TOTEM", "TRIEDRO", "OUTDOOR"];
 
@@ -65,3 +65,11 @@ export const CUSTO_LABEL: Record<CustoItem, string> = {
 
 /** Itens cobrados a cada troca de arte (os demais são da instalação). */
 export const CUSTO_TROCA: CustoItem[] = ["IMPRESSAO", "COLAGEM", "RASPAGEM"];
+
+export const CATEGORIAS_RECEBIMENTO: CategoriaRecebimento[] = ["PRODUCAO", "RENOVACAO", "OUTROS"];
+
+export const CATEGORIA_RECEBIMENTO_LABEL: Record<CategoriaRecebimento, string> = {
+  PRODUCAO: "Impressão / produção (fora de placa)",
+  RENOVACAO: "Renovação paga por fora",
+  OUTROS: "Outros",
+};

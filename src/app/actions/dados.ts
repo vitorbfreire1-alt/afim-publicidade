@@ -30,6 +30,7 @@ export async function zerarDados(fd: FormData) {
     n += (await tx.reajuste.deleteMany()).count;
     n += (await tx.contratoPonto.deleteMany()).count;
     n += (await tx.contrato.deleteMany()).count;
+    n += (await tx.recebimentoExterno.deleteMany()).count;
     n += (await tx.despesa.deleteMany()).count;
     n += (await tx.meta.deleteMany()).count;
     if (modo === "tudo") {
